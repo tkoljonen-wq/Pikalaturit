@@ -155,6 +155,9 @@ select {
 }
 .station-picker select { margin-top: 0; }
 .station-chart-title { font-weight: 600; font-size: 15px; margin-bottom: 10px; }
+/* Operaattori otsikon alla: otsikon alamarginaali siirtyy tämän alle. */
+.station-chart-title:has(+ .station-chart-operator) { margin-bottom: 2px; }
+.station-chart-operator { color: var(--text-dim); font-size: 13px; margin-bottom: 10px; }
 .chart-legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
 .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .chart-legend i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }

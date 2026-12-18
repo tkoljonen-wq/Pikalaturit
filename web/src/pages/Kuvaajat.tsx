@@ -415,7 +415,7 @@ export function Kuvaajat() {
 // kaikista watchlist-asemista 10 min välein (säilytys 180 vrk). Historia alkaa
 // kertyä siitä hetkestä kun asema lisätään seurantaan.
 
-type WatchStation = { location_id: string; label: string };
+type WatchStation = { location_id: string; label: string; operator: string | null };
 
 type StationProps = {
   range: RangeKey;
@@ -435,7 +435,7 @@ function StationChart(props: StationProps) {
     (async () => {
       const { data } = await supabase
         .from("watchlist")
-        .select("location_id, display_name, locations(name, city)")
+        .select("location_id, display_name, locations(name, city, operator_name)")
         .order("sort_order", { ascending: true, nullsFirst: false })
         .order("created_at", { ascending: true });
       const list: WatchStation[] = (data ?? []).map((r) => {
@@ -445,6 +445,7 @@ function StationChart(props: StationProps) {
         return {
           location_id: r.location_id,
           label: loc?.city ? `${name} · ${loc.city}` : name,
+          operator: loc?.operator_name ?? null,
         };
       });
       setStations(list);
@@ -541,6 +542,7 @@ function StationBlock({
   return (
     <div className="card station-chart">
       <div className="station-chart-title">{station.label}</div>
+      {station.operator && <div className="station-chart-operator">{station.operator}</div>}
       {loading ? (
         <div className="center-msg">Ladataan…</div>
       ) : error || !rangeValid ? (
