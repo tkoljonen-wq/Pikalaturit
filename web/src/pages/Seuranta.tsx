@@ -57,6 +57,8 @@ export function Seuranta() {
   const [error, setError] = useState(false);
 
   const [query, setQuery] = useState("");
+  const [operator, setOperator] = useState(""); // "" = kaikki operaattorit
+  const [operators, setOperators] = useState<{ name: string; count: number }[]>([]);
   const [results, setResults] = useState<LocBrief[]>([]);
   const [searching, setSearching] = useState(false);
 
@@ -115,29 +117,88 @@ export function Seuranta() {
     return () => clearInterval(t);
   }, [load]);
 
-  // Asemahaku (debounce). Vain pikalaturiasemat.
+  // Operaattorivalikko: aktiivisten pikalaturiasemien operaattorit asemamäärineen.
+  // ~1300 riviä → haetaan sivuttain (PostgREST palauttaa kerralla enintään 1000).
   useEffect(() => {
-    const q = sanitize(query);
-    if (q.length < 2) {
+    (async () => {
+      // Avain pienaakkosina: AFIR:ssa sama operaattori voi esiintyä eri
+      // kirjainkoolla (esim. "Neste MY" / "Neste My") → yksi valinta, jonka
+      // nimeksi yleisin kirjoitusasu.
+      const counts = new Map<string, Map<string, number>>();
+      for (let from = 0; from <= 20000; from += 1000) {
+        const { data, error: e } = await supabase
+          .from("locations")
+          .select("operator_name")
+          .eq("is_active", true)
+          .gt("fast_evse_count", 0)
+          .not("operator_name", "is", null)
+          .order("id", { ascending: true })
+          .range(from, from + 999);
+        if (e || !data?.length) break;
+        for (const r of data) {
+          const n = r.operator_name as string;
+          const key = n.toLowerCase();
+          const variants = counts.get(key) ?? new Map<string, number>();
+          variants.set(n, (variants.get(n) ?? 0) + 1);
+          counts.set(key, variants);
+        }
+        if (data.length < 1000) break;
+      }
+      setOperators(
+        [...counts.values()]
+          .map((variants) => {
+            const sorted = [...variants].sort((a, b) => b[1] - a[1]);
+            return { name: sorted[0]![0], count: sorted.reduce((s, [, c]) => s + c, 0) };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, "fi"))
+      );
+    })();
+  }, []);
+
+  // Asemahaku (debounce). Vain pikalaturiasemat. Valittu operaattori rajaa
+  // tuloksia; pelkällä operaattorivalinnalla listataan sen kaikki asemat.
+  const q = sanitize(query);
+  const showResults = operator !== "" || q.length >= 2;
+  useEffect(() => {
+    const hasQ = q.length >= 2;
+    if (!hasQ && !operator) {
       setResults([]);
       setSearching(false);
       return;
     }
     setSearching(true);
+    let cancelled = false;
     const t = setTimeout(async () => {
-      const { data } = await supabase
+      let req = supabase
         .from("locations")
         .select("id, name, city, operator_name, max_power_kw, fast_evse_count")
         .eq("is_active", true)
-        .gt("fast_evse_count", 0)
-        .or(`name.ilike.%${q}%,city.ilike.%${q}%`)
-        .order("fast_evse_count", { ascending: false })
-        .limit(20);
+        .gt("fast_evse_count", 0);
+      // ilike ilman %-merkkejä = kirjainkoosta riippumaton täsmähaku
+      // (kattaa kaikki kirjoitusasut, ks. operaattorivalikko yllä).
+      if (operator) req = req.ilike("operator_name", operator.replace(/[\\%_]/g, "\\$&"));
+      if (hasQ) {
+        req = req.or(
+          operator
+            ? `name.ilike.%${q}%,city.ilike.%${q}%`
+            : `name.ilike.%${q}%,city.ilike.%${q}%,operator_name.ilike.%${q}%`
+        );
+      }
+      // Operaattorin asemat aakkosjärjestyksessä paikkakunnittain, vapaa haku
+      // suurimmat asemat ensin.
+      req = operator
+        ? req.order("city", { ascending: true }).order("name", { ascending: true })
+        : req.order("fast_evse_count", { ascending: false });
+      const { data } = await req.limit(operator ? 500 : 60);
+      if (cancelled) return;
       setResults((data ?? []) as LocBrief[]);
       setSearching(false);
     }, 300);
-    return () => clearTimeout(t);
-  }, [query]);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [q, operator]);
 
   async function add(loc: LocBrief) {
     // user_id täyttyy DB:n defaultista (auth.uid()); RLS sallii vain omistajalle.
@@ -149,8 +210,11 @@ export function Seuranta() {
       setError(true);
       return;
     }
-    setQuery("");
-    setResults([]);
+    // Operaattorisuodatuksessa lista jää auki, jotta voi lisätä useamman aseman.
+    if (!operator) {
+      setQuery("");
+      setResults([]);
+    }
     await load();
   }
 
@@ -250,9 +314,25 @@ export function Seuranta() {
   return (
     <>
       <div className="search-box">
+        <select
+          aria-label="Operaattori"
+          value={operator}
+          onChange={(e) => setOperator(e.target.value)}
+        >
+          <option value="">Kaikki operaattorit</option>
+          {operators.map((o) => (
+            <option key={o.name} value={o.name}>
+              {o.name} ({o.count})
+            </option>
+          ))}
+        </select>
         <input
           type="text"
-          placeholder="Hae asemaa nimellä tai paikkakunnalla…"
+          placeholder={
+            operator
+              ? "Rajaa nimellä tai paikkakunnalla…"
+              : "Hae asemaa, paikkakuntaa tai operaattoria…"
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           autoCorrect="off"
@@ -275,11 +355,14 @@ export function Seuranta() {
         </div>
       )}
 
-      {sanitize(query).length >= 2 && (
+      {showResults && (
         <div className="card search-results">
-          {searching && <div className="muted">Haetaan…</div>}
+          {searching && <div className="muted rr-info">Haetaan…</div>}
           {!searching && results.length === 0 && (
-            <div className="muted">Ei osumia.</div>
+            <div className="muted rr-info">Ei osumia.</div>
+          )}
+          {!searching && operator && results.length > 0 && (
+            <div className="muted rr-info">{results.length} asemaa</div>
           )}
           {results.map((r) => {
             const already = watched.has(r.id);

@@ -212,8 +212,11 @@ button.link {
 }
 
 /* Asemahaku + seuranta */
-.search-box input { margin-top: 0; }
-.search-results { padding: 6px; }
+.search-box select { margin-top: 0; }
+.search-box input { margin-top: 8px; }
+/* Pitkä operaattorilista vierii omassa laatikossaan, seuratut jäävät alle. */
+.search-results { padding: 6px; max-height: 60vh; overflow-y: auto; }
+.rr-info { padding: 6px 10px; font-size: 13px; }
 .result-row {
   width: 100%;
   display: flex;
