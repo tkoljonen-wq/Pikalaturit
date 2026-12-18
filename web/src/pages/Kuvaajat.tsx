@@ -417,28 +417,20 @@ export function Kuvaajat() {
 
 type WatchStation = { location_id: string; label: string };
 
-function StationChart({
-  range,
-  from,
-  to,
-  rangeValid,
-  metric,
-  timeLabel,
-}: {
+type StationProps = {
   range: RangeKey;
   from: string;
   to: string;
   rangeValid: boolean;
   metric: (typeof METRICS)[number];
   timeLabel: (t: number) => string;
-}) {
-  const [stations, setStations] = useState<WatchStation[] | null>(null);
-  const [selected, setSelected] = useState<string>("");
-  const [rows, setRows] = useState<SnapRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+};
 
-  // Seurattavat asemat valikkoon (sama järjestys kuin Seuranta-sivulla).
+/** Kaikki seuratut asemat allekkain, kukin omana korttinaan. */
+function StationChart(props: StationProps) {
+  const [stations, setStations] = useState<WatchStation[] | null>(null);
+
+  // Seurattavat asemat (sama järjestys kuin Seuranta-sivulla).
   useEffect(() => {
     (async () => {
       const { data } = await supabase
@@ -456,51 +448,10 @@ function StationChart({
         };
       });
       setStations(list);
-      setSelected((prev) =>
-        list.some((s) => s.location_id === prev) ? prev : list[0]?.location_id ?? ""
-      );
     })();
   }, []);
 
-  const loadData = useCallback(
-    async (silent: boolean) => {
-      if (!selected || !rangeValid) return;
-      if (!silent) {
-        setLoading(true);
-        setError(false);
-      }
-      const { sinceISO, untilISO } = rangeISO(range, from, to);
-      try {
-        const data = await fetchSnapshots<SnapRow>(
-          "watchlist_station_snapshots",
-          "measured_at, fast_charging, fast_available, occupancy_percent",
-          sinceISO,
-          untilISO,
-          selected
-        );
-        setRows(data);
-        setError(false);
-        setLoading(false);
-      } catch {
-        if (!silent) {
-          setError(true);
-          setLoading(false);
-        }
-      }
-    },
-    [selected, range, from, to, rangeValid]
-  );
-
-  useEffect(() => {
-    loadData(false);
-    const t = setInterval(() => loadData(true), 30_000); // päivitä 30 s välein
-    return () => clearInterval(t);
-  }, [loadData]);
-
-  const points = useMemo(() => toChartPoints(rows, metric.valueOf), [rows, metric]);
-  const stats = useMemo(() => computeStats(rows, metric.valueOf), [rows, metric]);
-
-  if (stations === null) return null; // valikko latautumassa
+  if (stations === null) return null; // lista latautumassa
 
   return (
     <>
@@ -515,72 +466,115 @@ function StationChart({
           </div>
         </div>
       ) : (
-        <>
-          <div className="card station-picker">
-            <select
-              aria-label="Valitse asema"
-              value={selected}
-              onChange={(e) => setSelected(e.target.value)}
-            >
-              {stations.map((s) => (
-                <option key={s.location_id} value={s.location_id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="card">
-            {loading ? (
-              <div className="center-msg">Ladataan…</div>
-            ) : error ? (
-              <div className="center-msg">
-                {rangeValid ? "Datan haku epäonnistui." : "Tarkista aikaväli."}
-              </div>
-            ) : points.length === 0 ? (
-              <div className="center-msg">
-                Ei dataa valitulta aikaväliltä. Historia kertyy 10 min välein
-                siitä alkaen, kun asema on lisätty seurantaan.
-              </div>
-            ) : (
-              <LineChart
-                points={points}
-                color={metric.color}
-                formatAxis={metric.formatAxis}
-                formatTimeLabel={timeLabel}
-                formatValue={metric.formatValue}
-                formatTooltipTime={formatDateTimeLabel}
-                integerAxis={metric.integerAxis}
-                step={!LEGACY_RENDERING && metric.integerAxis}
-              />
-            )}
-          </div>
-
-          {stats && !loading && !error && (
-            <div className="stat-grid">
-              <div className="stat">
-                <div className="num" style={{ color: metric.color }}>
-                  {metric.formatValue(stats.now)}
-                </div>
-                <div className="cap">Nyt</div>
-              </div>
-              <div className="stat">
-                <div className="num">{metric.formatValue(stats.avg)}</div>
-                <div className="cap">Keskiarvo</div>
-              </div>
-              <div className="stat">
-                <div className="num">{metric.formatValue(stats.min)}</div>
-                <div className="cap">Pienin</div>
-              </div>
-              <div className="stat">
-                <div className="num">{metric.formatValue(stats.max)}</div>
-                <div className="cap">Suurin</div>
-              </div>
-            </div>
-          )}
-        </>
+        stations.map((s) => <StationBlock key={s.location_id} station={s} {...props} />)
       )}
     </>
+  );
+}
+
+/** Yhden seuratun aseman kuvaaja + tiivis tilastorivi. */
+function StationBlock({
+  station,
+  range,
+  from,
+  to,
+  rangeValid,
+  metric,
+  timeLabel,
+}: StationProps & { station: WatchStation }) {
+  const [rows, setRows] = useState<SnapRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const locationId = station.location_id;
+
+  const loadData = useCallback(
+    async (silent: boolean) => {
+      if (!rangeValid) return;
+      if (!silent) {
+        setLoading(true);
+        setError(false);
+      }
+      const { sinceISO, untilISO } = rangeISO(range, from, to);
+      try {
+        const data = await fetchSnapshots<SnapRow>(
+          "watchlist_station_snapshots",
+          "measured_at, fast_charging, fast_available, occupancy_percent",
+          sinceISO,
+          untilISO,
+          locationId
+        );
+        setRows(data);
+        setError(false);
+        setLoading(false);
+      } catch {
+        if (!silent) {
+          setError(true);
+          setLoading(false);
+        }
+      }
+    },
+    [locationId, range, from, to, rangeValid]
+  );
+
+  useEffect(() => {
+    loadData(false);
+    const t = setInterval(() => loadData(true), 30_000); // päivitä 30 s välein
+    return () => clearInterval(t);
+  }, [loadData]);
+
+  const points = useMemo(() => toChartPoints(rows, metric.valueOf), [rows, metric]);
+  const stats = useMemo(() => computeStats(rows, metric.valueOf), [rows, metric]);
+
+  return (
+    <div className="card station-chart">
+      <div className="station-chart-title">{station.label}</div>
+      {loading ? (
+        <div className="center-msg">Ladataan…</div>
+      ) : error || !rangeValid ? (
+        <div className="center-msg">
+          {rangeValid ? "Datan haku epäonnistui." : "Tarkista aikaväli."}
+        </div>
+      ) : points.length === 0 ? (
+        <div className="center-msg">
+          Ei dataa valitulta aikaväliltä. Historia kertyy 10 min välein
+          siitä alkaen, kun asema on lisätty seurantaan.
+        </div>
+      ) : (
+        <LineChart
+          points={points}
+          color={metric.color}
+          formatAxis={metric.formatAxis}
+          formatTimeLabel={timeLabel}
+          formatValue={metric.formatValue}
+          formatTooltipTime={formatDateTimeLabel}
+          integerAxis={metric.integerAxis}
+          step={!LEGACY_RENDERING && metric.integerAxis}
+        />
+      )}
+
+      {stats && !loading && !error && rangeValid && (
+        <div className="stat-row">
+          <div>
+            <div className="num" style={{ color: metric.color }}>
+              {metric.formatValue(stats.now)}
+            </div>
+            <div className="cap">Nyt</div>
+          </div>
+          <div>
+            <div className="num">{metric.formatValue(stats.avg)}</div>
+            <div className="cap">Ka.</div>
+          </div>
+          <div>
+            <div className="num">{metric.formatValue(stats.min)}</div>
+            <div className="cap">Min</div>
+          </div>
+          <div>
+            <div className="num">{metric.formatValue(stats.max)}</div>
+            <div className="cap">Max</div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

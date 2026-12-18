@@ -154,6 +154,18 @@ select {
   margin-top: 10px;
 }
 .station-picker select { margin-top: 0; }
+.station-chart-title { font-weight: 600; font-size: 15px; margin-bottom: 10px; }
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+.stat-row .num { font-size: 17px; font-weight: 700; }
+.stat-row .cap { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
 button.primary {
   width: 100%;
   margin-top: 14px;
