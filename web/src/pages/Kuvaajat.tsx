@@ -525,6 +525,19 @@ function StationBlock({
   const points = useMemo(() => toChartPoints(rows, metric.valueOf), [rows, metric]);
   const stats = useMemo(() => computeStats(rows, metric.valueOf), [rows, metric]);
 
+  // Lukumäärämittareilla toinen lukumäärä (latauksessa ↔ vapaana) piirretään
+  // rinnalle omalla värillään; käyttöasteella yksi käyrä.
+  const other =
+    metric.key === "charging"
+      ? METRICS.find((m) => m.key === "available")!
+      : metric.key === "available"
+        ? METRICS.find((m) => m.key === "charging")!
+        : null;
+  const points2 = useMemo(
+    () => (other ? toChartPoints(rows, other.valueOf) : []),
+    [rows, other]
+  );
+
   return (
     <div className="card station-chart">
       <div className="station-chart-title">{station.label}</div>
@@ -549,6 +562,10 @@ function StationBlock({
           formatTooltipTime={formatDateTimeLabel}
           integerAxis={metric.integerAxis}
           step={!LEGACY_RENDERING && metric.integerAxis}
+          label={metric.label}
+          series2={
+            other ? { points: points2, color: other.color, label: other.label } : undefined
+          }
         />
       )}
 

@@ -36,6 +36,23 @@ interface Props {
    * eteenpäin katkoviivana ja tooltipiin lisätään "(arvio)".
    */
   estimateFrom?: number;
+  /** Pääsarjan nimi selitteeseen ja tooltipiin (tarpeen kun series2 annetaan). */
+  label?: string;
+  /** Valinnainen toinen sarja samaan kuvaajaan ja samalle y-akselille. */
+  series2?: { points: ChartPoint[]; color: string; label: string };
+}
+
+type ValidPoint = { t: number; v: number };
+
+/** Sarjan arvo hetkellä t: viimeisin mittaus ≤ t (porras), muuten ensimmäinen. */
+function valueAt(pts: ValidPoint[], t: number): number | null {
+  if (!pts.length) return null;
+  let v = pts[0]!.v;
+  for (const p of pts) {
+    if (p.t > t) break;
+    v = p.v;
+  }
+  return v;
 }
 
 const W = 320;
@@ -55,18 +72,24 @@ export function LineChart({
   integerAxis = false,
   step = false,
   estimateFrom,
+  label,
+  series2,
 }: Props) {
   const H = height;
   const svgRef = useRef<SVGSVGElement>(null);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
-  const valid = points.filter((p): p is { t: number; v: number } => p.v != null);
+  const valid = points.filter((p): p is ValidPoint => p.v != null);
   if (valid.length < 2) {
     return <div className="center-msg">Ei riittävästi dataa kuvaajaan.</div>;
   }
+  const valid2 = series2
+    ? series2.points.filter((p): p is ValidPoint => p.v != null)
+    : [];
 
-  const ts = valid.map((p) => p.t);
-  const vs = valid.map((p) => p.v);
+  // Toinen sarja vaikuttaa akselin rajoihin, jotta molemmat mahtuvat.
+  const ts = [...valid, ...valid2].map((p) => p.t);
+  const vs = [...valid, ...valid2].map((p) => p.v);
   const tMin = Math.min(...ts);
   const tMax = Math.max(...ts);
   // Akselin ala- ja yläraja tulevat suoraan siisteistä tikeistä, jotta
@@ -95,6 +118,7 @@ export function LineChart({
       })
       .join(" ");
   const line = pathOf(valid);
+  const line2 = valid2.length >= 2 ? pathOf(valid2) : null;
   // Arvio-osuus alkaa viimeisestä varmasta pisteestä, jotta viivat liittyvät.
   const splitIdx =
     estimateFrom == null ? -1 : valid.findIndex((p) => p.t > estimateFrom);
@@ -127,21 +151,36 @@ export function LineChart({
   const fmtVal = formatValue ?? formatAxis;
   const fmtTime = formatTooltipTime ?? formatTimeLabel;
 
+  // Toisen sarjan arvo kohdistimen hetkellä (sarjojen aikaleimat voivat
+  // poiketa toisistaan min–max-tiivistyksen takia).
+  const active2 = active && series2 ? valueAt(valid2, active.t) : null;
+
   // Tooltipin mitat (SVG-teksti ei rivity → arvioidaan leveys merkkimäärästä).
-  let tip: { x: number; y: number; w: number; timeStr: string; valStr: string } | null =
-    null;
+  let tip: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    timeStr: string;
+    valStr: string;
+    valStr2: string | null;
+  } | null = null;
   if (active) {
     const timeStr = fmtTime(active.t);
     const valStr =
+      (series2 && label ? `${label}: ` : "") +
       fmtVal(active.v) +
       (estimateFrom != null && active.t > estimateFrom ? " (arvio)" : "");
-    const w = Math.max(timeStr.length, valStr.length) * 5.2 + 12;
+    const valStr2 =
+      series2 && active2 != null ? `${series2.label}: ${fmtVal(active2)}` : null;
+    const w =
+      Math.max(timeStr.length, valStr.length, valStr2?.length ?? 0) * 5.2 + 12;
     const px = x(active.t);
     const boxX = px + 8 + w > W - PAD_R ? px - 8 - w : px + 8;
-    tip = { x: boxX, y: PAD_T, w, timeStr, valStr };
+    tip = { x: boxX, y: PAD_T, w, h: valStr2 ? 45 : 32, timeStr, valStr, valStr2 };
   }
 
-  return (
+  const chart = (
     <svg
       ref={svgRef}
       viewBox={`0 0 ${W} ${H}`}
@@ -200,6 +239,17 @@ export function LineChart({
           vectorEffect="non-scaling-stroke"
         />
       )}
+      {line2 && series2 && (
+        <path
+          d={line2}
+          fill="none"
+          stroke={series2.color}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
 
       {xTicks.map((tt, i) => (
         <text
@@ -233,11 +283,21 @@ export function LineChart({
             stroke="var(--bg-card)"
             strokeWidth={1.4}
           />
+          {series2 && active2 != null && (
+            <circle
+              cx={x(active.t)}
+              cy={y(active2)}
+              r={3.2}
+              fill={series2.color}
+              stroke="var(--bg-card)"
+              strokeWidth={1.4}
+            />
+          )}
           <rect
             x={tip.x}
             y={tip.y}
             width={tip.w}
-            height={32}
+            height={tip.h}
             rx={4}
             fill="var(--bg-card)"
             stroke="var(--border)"
@@ -255,8 +315,36 @@ export function LineChart({
           >
             {tip.valStr}
           </text>
+          {tip.valStr2 && series2 && (
+            <text
+              x={tip.x + 6}
+              y={tip.y + 38}
+              fontSize={10}
+              fontWeight={600}
+              fill={series2.color}
+            >
+              {tip.valStr2}
+            </text>
+          )}
         </g>
       )}
     </svg>
+  );
+
+  if (!series2) return chart;
+  return (
+    <>
+      <div className="chart-legend">
+        <span>
+          <i style={{ background: color }} />
+          {label}
+        </span>
+        <span>
+          <i style={{ background: series2.color }} />
+          {series2.label}
+        </span>
+      </div>
+      {chart}
+    </>
   );
 }
